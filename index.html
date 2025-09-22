@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>通用钱包连接工具</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdn.jsdelivr.net/npm/font-awesome@4.7.0/css/font-awesome.min.css" rel="stylesheet">
+    <script src="https://cdn.ethers.io/lib/ethers-5.7.2.umd.min.js"></script>
+</head>
+<body class="bg-gray-50 min-h-screen p-4">
+    <div class="max-w-2xl mx-auto bg-white rounded-xl shadow-md p-6 mt-8">
+        <h1 class="text-2xl font-bold text-center mb-6 text-gray-800">钱包连接工具</h1>
+        
+        <!-- 钱包连接核心区域 -->
+        <div class="border rounded-lg p-5 mb-6 transition-all duration-300" id="wallet-section">
+            <div class="flex flex-col md:flex-row justify-between items-center gap-4">
+                <div class="flex-1">
+                    <h2 class="text-lg font-semibold mb-2 text-gray-700">钱包状态</h2>
+                    <p id="connection-status" class="text-gray-600 flex items-center">
+                        <i class="fa fa-search mr-2"></i>正在检测钱包...
+                    </p>
+                    <p id="account-display" class="text-sm font-mono mt-2 hidden"></p>
+                    <p id="network-info" class="text-xs text-gray-500 mt-1 hidden"></p>
+                    
+                    <!-- 错误提示区域 -->
+                    <div id="error-message" class="mt-3 p-2 bg-red-50 rounded text-red-600 text-sm hidden">
+                        <i class="fa fa-exclamation-circle mr-1"></i>
+                        <span id="error-text"></span>
+                    </div>
+                </div>
+                
+                <div class="flex-shrink-0 w-full md:w-auto">
+                    <button id="connect-button" class="bg-indigo-600 hover:bg-indigo-700 text-white font-medium py-2 px-6 rounded-lg transition-colors w-full md:w-auto disabled:opacity-50 disabled:cursor-not-allowed">
+                        <i class="fa fa-link mr-2"></i>连接钱包
+                    </button>
+                </div>
+            </div>
+        </div>
+        
+        <!-- 连接信息区域 -->
+        <div id="connection-details" class="hidden">
+            <div class="bg-gray-50 rounded-lg p-4 mb-6">
+                <h3 class="font-medium text-gray-800 mb-3">连接详情</h3>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
+                    <div>
+                        <p class="text-gray-500">当前账户</p>
+                        <p id="current-account" class="font-mono break-all"></p>
+                    </div>
+                    <div>
+                        <p class="text-gray-500">当前网络</p>
+                        <p id="current-network" class="font-medium"></p>
+                    </div>
+                </div>
+            </div>
+            
+            <button id="disconnect-button" class="w-full py-2 px-4 border border-gray-300 rounded-lg text-gray-700 hover:bg-gray-50 transition-colors">
+                <i class="fa fa-unlink mr-2"></i>断开连接
+            </button>
+        </div>
+        
+        <div class="mt-8 text-center text-sm text-gray-500">
+            <p>支持所有以太坊兼容钱包，无网络限制</p>
+            <p class="mt-1">推荐使用MetaMask、Coinbase Wallet等主流钱包</p>
+        </div>
+    </div>
+
+    <script>
+        // 全局变量
+        let provider = null;
+        let currentAccount = null;
+        let currentNetwork = null;
+        
+        // DOM元素
+        const connectionStatus = document.getElementById('connection-status');
+        const accountDisplay = document.getElementById('account-display');
+        const networkInfo = document.getElementById('network-info');
+        const connectButton = document.getElementById('connect-button');
+        const disconnectButton = document.getElementById('disconnect-button');
+        const connectionDetails = document.getElementById('connection-details');
+        const currentAccountEl = document.getElementById('current-account');
+        const currentNetworkEl = document.getElementById('current-network');
+        const errorMessage = document.getElementById('error-message');
+        const errorText = document.getElementById('error-text');
+        const walletSection = document.getElementById('wallet-section');
+        
+        // 页面加载时初始化
+        window.addEventListener('load', initializeWalletDetection);
+        
+        // 初始化钱包检测
+        function initializeWalletDetection() {
+            // 检查是否有已注入的钱包
+            if (window.ethereum) {
+                handleWalletDetected();
+            } else {
+                // 监听钱包注入事件
+                window.addEventListener('ethereum#initialized', handleWalletDetected, { once: true });
+                
+                // 3秒后仍未检测到钱包，显示提示
+                setTimeout(() => {
+                    if (!window.ethereum) {
+                        showError('未检测到钱包，请安装MetaMask等以太坊钱包');
+                        connectionStatus.innerHTML = '<i class="fa fa-times-circle text-red-500 mr-2"></i>未检测到钱包';
+                        connectButton.innerHTML = '<i class="fa fa-download mr-2"></i>获取钱包';
+                        connectButton.addEventListener('click', () => {
+                            window.open('https://metamask.io/download.html', '_blank');
+                        });
+                    }
+                }, 3000);
+            }
+            
+            // 绑定连接按钮事件
+            connectButton.addEventListener('click', connectWallet);
+            // 绑定断开连接按钮事件
+            disconnectButton.addEventListener('click', disconnectWallet);
+        }
+        
+        // 处理钱包检测到的情况
+        function handleWalletDetected() {
+            if (window.ethereum) {
+                provider = new ethers.providers.Web3Provider(window.ethereum);
+                
+                // 检查是否已有连接的账户
+                checkExistingConnection();
+                
+                // 设置事件监听
+                setupWalletEventListeners();
+                
+                connectionStatus.innerHTML = '<i class="fa fa-check-circle text-green-500 mr-2"></i>已检测到钱包';
+                connectButton.disabled = false;
+            }
+        }
+        
+        // 检查是否已有连接的账户
+        async function checkExistingConnection() {
+            try {
+                const accounts = await provider.listAccounts();
+                if (accounts.length > 0) {
+                    currentAccount = accounts[0];
+                    await updateNetworkInfo();
+                    updateUIForConnectedState();
+                } else {
+                    updateUIForDisconnectedState();
+                }
+            } catch (error) {
+                console.error('检查已有连接时出错:', error);
+                showError('检查连接状态时出错，请尝试刷新页面');
+            }
+        }
+        
+        // 设置钱包事件监听
+        function setupWalletEventListeners() {
+            // 监听账户变化
+            window.ethereum.on('accountsChanged', handleAccountsChanged);
+            
+            // 监听网络变化
+            window.ethereum.on('chainChanged', handleChainChanged);
+            
+            // 监听断开连接
+            window.ethereum.on('disconnect', handleDisconnect);
+        }
+        
+        // 处理账户变化
+        function handleAccountsChanged(accounts) {
+            if (accounts.length > 0) {
+                currentAccount = accounts[0];
+                updateUIForConnectedState();
+            } else {
+                currentAccount = null;
+                updateUIForDisconnectedState();
+                showError('钱包已断开连接，请重新连接');
+            }
+        }
+        
+        // 处理网络变化
+        async function handleChainChanged(chainId) {
+            await updateNetworkInfo();
+            if (currentAccount) {
+                networkInfo.textContent = `网络已切换: ${currentNetwork.name} (ID: ${currentNetwork.chainId})`;
+                currentNetworkEl.textContent = `${currentNetwork.name} (ID: ${currentNetwork.chainId})`;
+            }
+        }
+        
+        // 处理断开连接
+        function handleDisconnect(error) {
+            console.error('钱包已断开连接:', error);
+            currentAccount = null;
+            updateUIForDisconnectedState();
+            showError('钱包连接已断开，请重新连接');
+        }
+        
+        // 连接钱包
+        async function connectWallet() {
+            if (!provider) {
+                showError('未检测到钱包，请刷新页面重试');
+                return;
+            }
+            
+            try {
+                hideError();
+                connectionStatus.innerHTML = '<i class="fa fa-spinner fa-spin mr-2"></i>正在连接...';
+                connectButton.disabled = true;
+                
+                // 请求账户访问权限
+                const accounts = await provider.send('eth_requestAccounts', []);
+                if (accounts.length > 0) {
+                    currentAccount = accounts[0];
+                    await updateNetworkInfo();
+                    updateUIForConnectedState();
+                }
+            } catch (error) {
+                console.error('连接钱包时出错:', error);
+                connectButton.disabled = false;
+                
+                if (error.code === 4001) {
+                    // 用户拒绝了连接请求
+                    showError('请在钱包中授权连接以继续');
+                    connectionStatus.innerHTML = '<i class="fa fa-info-circle text-yellow-500 mr-2"></i>需要你的授权';
+                } else {
+                    showError(`连接失败: ${error.message.substring(0, 50)}...`);
+                    connectionStatus.innerHTML = '<i class="fa fa-times-circle text-red-500 mr-2"></i>连接失败';
+                }
+            }
+        }
+        
+        // 断开连接
+        function disconnectWallet() {
+            // 对于大多数钱包，无法直接通过代码断开连接
+            // 这里只是更新UI状态，实际断开需要用户在钱包中操作
+            updateUIForDisconnectedState();
+            showError('已断开连接，若需完全断开请在钱包中移除该网站');
+        }
+        
+        // 更新网络信息
+        async function updateNetworkInfo() {
+            try {
+                const network = await provider.getNetwork();
+                currentNetwork = {
+                    name: network.name || '未知网络',
+                    chainId: network.chainId.toString()
+                };
+            } catch (error) {
+                console.error('获取网络信息时出错:', error);
+                currentNetwork = {
+                    name: '无法获取网络信息',
+                    chainId: '未知'
+                };
+            }
+        }
+        
+        // 更新UI为已连接状态
+        function updateUIForConnectedState() {
+            const shortAddress = currentAccount.slice(0, 6) + '...' + currentAccount.slice(-4);
+            
+            // 更新状态显示
+            connectionStatus.innerHTML = `<i class="fa fa-check-circle text-green-500 mr-2"></i>已连接: ${shortAddress}`;
+            accountDisplay.textContent = `完整地址: ${currentAccount}`;
+            accountDisplay.classList.remove('hidden');
+            
+            networkInfo.textContent = `当前网络: ${currentNetwork.name} (ID: ${currentNetwork.chainId})`;
+            networkInfo.classList.remove('hidden');
+            
+            // 更新连接详情区域
+            currentAccountEl.textContent = currentAccount;
+            currentNetworkEl.textContent = `${currentNetwork.name} (ID: ${currentNetwork.chainId})`;
+            connectionDetails.classList.remove('hidden');
+            
+            // 更新按钮状态
+            connectButton.innerHTML = '<i class="fa fa-refresh mr-2"></i>切换账户';
+            connectButton.disabled = false;
+            
+            // 更新样式
+            walletSection.classList.add('border-green-200', 'bg-green-50');
+            walletSection.classList.remove('border-red-200', 'bg-red-50', 'border-blue-200', 'bg-blue-50');
+            
+            hideError();
+        }
+        
+        // 更新UI为未连接状态
+        function updateUIForDisconnectedState() {
+            connectionStatus.innerHTML = '<i class="fa fa-info-circle text-blue-500 mr-2"></i>未连接钱包';
+            accountDisplay.classList.add('hidden');
+            networkInfo.classList.add('hidden');
+            connectionDetails.classList.add('hidden');
+            
+            connectButton.innerHTML = '<i class="fa fa-link mr-2"></i>连接钱包';
+            connectButton.disabled = false;
+            
+            walletSection.classList.add('border-blue-200', 'bg-blue-50');
+            walletSection.classList.remove('border-green-200', 'bg-green-50', 'border-red-200', 'bg-red-50');
+        }
+        
+        // 显示错误信息
+        function showError(message) {
+            errorText.textContent = message;
+            errorMessage.classList.remove('hidden');
+            walletSection.classList.add('border-red-200', 'bg-red-50');
+            walletSection.classList.remove('border-green-200', 'bg-green-50', 'border-blue-200', 'bg-blue-50');
+        }
+        
+        // 隐藏错误信息
+        function hideError() {
+            errorMessage.classList.add('hidden');
+        }
+    </script>
+</body>
+</html>
+    
